@@ -162,6 +162,8 @@ HWDATA_PATH = "/usr/share/hwdata"
 class USBDevice(DeviceInfo):
     _usb_known_devices = None
     _busy: Optional[bool]
+    FORCE_SUPPORTED = True
+    PARENT_CLASSES = ()
 
     # pylint: disable=too-few-public-methods
     def __init__(
