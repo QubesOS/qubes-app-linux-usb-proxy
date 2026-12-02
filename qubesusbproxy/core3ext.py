@@ -130,13 +130,31 @@ def backend_busy_ports(backend_domain, *args, **kwargs):
     return method(*args, **kwargs)
 
 
-def backend_usage_tracking(backend_domain, devclass) -> bool:
-    """`DeviceCollection.usage_tracking`, false on a core-admin without it."""
-    try:
-        collection = backend_domain.devices[devclass]
-    except (LookupError, TypeError):
-        return False
-    return getattr(collection, "usage_tracking", False)
+try:
+    from qubes.devices import untracked_local_usage
+
+except ImportError:
+
+    def untracked_local_usage(backend):
+        # pylint: disable=unused-argument
+        # legacy fallback
+        return {"block"}
+
+
+def untracked_subdevices(device):
+    """
+    Subdevices of *device* that can be used inside its backend qube, while
+    the backend does not report that usage.
+    """
+    untracked = untracked_local_usage(device.backend_domain)
+    if not untracked:
+        # no need to enumerate the subdevices
+        return []
+    return [
+        sub
+        for sub in getattr(device, "subdevices", [])
+        if sub.port.devclass in untracked
+    ]
 
 
 def find_attached_subdevice(device):
@@ -834,15 +852,7 @@ class USBDeviceExtension(qubes.ext.Extension):
                 )
 
         if not force:
-            # Subdevices of a USB device belong to other classes, and each
-            # class reports usage on its own.
-            subdevices = [
-                sub
-                for sub in getattr(device, "subdevices", [])
-                if not backend_usage_tracking(
-                    device.backend_domain, sub.port.devclass
-                )
-            ]
+            subdevices = untracked_subdevices(device)
             # Their local usage goes unreported, so the mount is torn away
             # mid-write and whatever was not flushed can be lost.
             if subdevices:

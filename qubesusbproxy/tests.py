@@ -719,6 +719,38 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
 
         return back_vm, front
 
+    @staticmethod
+    def _usb_with_children(*devclasses):
+        children = [
+            mock.Mock(port=Port(None, f"child{i}", devclass))
+            for i, devclass in enumerate(devclasses)
+        ]
+        return mock.Mock(backend_domain="sys-usb", subdevices=children)
+
+    def test_001_untracked_subdevices_only_of_untracked_classes(self):
+        usb = self._usb_with_children("block", "webcam")
+        with mock.patch.object(
+            qubesusbproxy.core3ext,
+            "untracked_local_usage",
+            return_value={"block"},
+        ):
+            self.assertEqual(
+                qubesusbproxy.core3ext.untracked_subdevices(usb),
+                [usb.subdevices[0]],
+            )
+
+    def test_002_untracked_subdevices_not_listed_when_all_tracked(self):
+        usb = self._usb_with_children("block")
+        subdevices = mock.PropertyMock(side_effect=AssertionError("listed"))
+        type(usb).subdevices = subdevices
+        with mock.patch.object(
+            qubesusbproxy.core3ext, "untracked_local_usage", return_value=set()
+        ):
+            self.assertEqual(
+                qubesusbproxy.core3ext.untracked_subdevices(usb), []
+            )
+        subdevices.assert_not_called()
+
     def test_010_on_qdb_change_multiple_assignments_including_full(self):
         back, front = self.added_assign_setup()
 
