@@ -316,7 +316,7 @@ class USBDevice(DeviceInfo):
             untrusted_manufacturer
         )
         self._name = result["name"] = self._sanitize(untrusted_name)
-        self._name = result["serial"] = self._sanitize(
+        self._serial = result["serial"] = self._sanitize(
             untrusted_serial, safe_chars=self._device_id_safe_chars
         )
         return result
