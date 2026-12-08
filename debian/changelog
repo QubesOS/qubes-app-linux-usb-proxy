@@ -1,3 +1,15 @@
+qubes-usb-proxy (4.3.8) unstable; urgency=medium
+
+  [ Piotr Bartman-Szwarc ]
+  * q-dev: expose device assignment modes
+  * q-dev: include MANUAL in exposed assignment modes
+  * usbproxy: import AssignmentMode in a try/except of its own
+  * q-dev: fix sys-usb kernel panic on usb detach
+  * q-dev: allow only qrexec-safe characters in device_id
+  * q-dev: cache the loaded serial in `_serial`, not in `_name`
+
+ -- Marek Marczykowski-Górecki <marmarek@invisiblethingslab.com>  Tue, 08 Dec 2026 17:27:04 +0100
+
 qubes-usb-proxy (4.3.7) unstable; urgency=medium
 
   [ Piotr Bartman-Szwarc ]
