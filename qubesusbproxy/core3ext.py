@@ -132,6 +132,13 @@ class USBDevice(DeviceInfo):
         # init parent class
         super().__init__(port)
 
+        # keep a copy for the legacy API
+        self._device_id_safe_chars = getattr(
+            self,
+            "DEVICE_ID_SAFE_CHARS",
+            string.ascii_letters + string.digits + "-_.:",
+        )
+
         self._qdb_ident = port.port_id.replace(".", "_")
         self._qdb_path = "/qubes-usb-devices/" + self._qdb_ident
         self._vendor_id: Optional[str] = None
@@ -295,10 +302,10 @@ class USBDevice(DeviceInfo):
 
         # Data successfully loaded, cache these values
         self._vendor_id = result["vendor ID"] = self._sanitize(
-            untrusted_vendor_id
+            untrusted_vendor_id, safe_chars=self._device_id_safe_chars
         )
         self._product_id = result["product ID"] = self._sanitize(
-            untrusted_product_id
+            untrusted_product_id, safe_chars=self._device_id_safe_chars
         )
         vendor, product = self._get_vendor_and_product_names(
             self._vendor_id, self._product_id
@@ -309,7 +316,9 @@ class USBDevice(DeviceInfo):
             untrusted_manufacturer
         )
         self._name = result["name"] = self._sanitize(untrusted_name)
-        self._name = result["serial"] = self._sanitize(untrusted_serial)
+        self._serial = result["serial"] = self._sanitize(
+            untrusted_serial, safe_chars=self._device_id_safe_chars
+        )
         return result
 
     def _sanitize(

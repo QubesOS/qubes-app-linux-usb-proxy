@@ -1034,6 +1034,61 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
         )
         self.assertIsNone(self.ext.devices_cache["sys-usb"]["1-1"])
 
+    @staticmethod
+    def usb_device_with_desc(desc, interfaces=b":030000:"):
+        back = TestVM(
+            qdb={
+                "/qubes-usb-devices/4-1/desc": desc,
+                "/qubes-usb-devices/4-1/interfaces": interfaces,
+            },
+            name="sys-usb",
+        )
+        back.app.domains["sys-usb"] = back
+        return qubesusbproxy.core3ext.USBDevice(Port(back, "4-1", "usb"))
+
+    def test_100_device_id_plus(self):
+        for desc in (
+            b"03eb:2403 shiftcrypto BitBox02BTC v1.2.2+dev",
+            rb"03eb:2403 shiftcrypto BitBox02BTC v1.2.2\x2bdev",
+        ):
+            with self.subTest(desc=desc):
+                dev = self.usb_device_with_desc(desc)
+                self.assertEqual(dev.serial, "v1.2.2_dev")
+                self.assertEqual(dev.device_id, "03eb:2403:v1.2.2_dev:u030000")
+
+    def test_101_device_id_plus_everywhere(self):
+        for serial, expected in (
+            (b"a++b", "a__b"),
+            (b"+ab", "_ab"),
+            (b"ab+", "ab_"),
+            (b"+", "_"),
+        ):
+            with self.subTest(serial=serial):
+                dev = self.usb_device_with_desc(b"03eb:2403 m n " + serial)
+                self.assertEqual(dev.device_id, f"03eb:2403:{expected}:u030000")
+        dev = self.usb_device_with_desc(b"03e+:+403 m n serial")
+        self.assertEqual(dev.device_id, "03e_:_403:serial:u030000")
+
+    def test_102_device_id_qarg_roundtrip(self):
+        for desc in (
+            b"03eb:2403 shiftcrypto BitBox02BTC v1.2.2+dev",
+            b"03eb:2403 m n a++b",
+            b"03eb:2403 m n +ab+",
+            b"03eb:2403 m n 0123456789",
+        ):
+            with self.subTest(desc=desc):
+                dev = self.usb_device_with_desc(desc)
+                self.assertNotIn("+", dev.device_id)
+                parsed = VirtualDevice.from_qarg(
+                    dev.repr_for_qarg, "usb", dev.backend_domain.app.domains
+                )
+                self.assertEqual(parsed.port, dev.port)
+                self.assertEqual(parsed.device_id, dev.device_id)
+                assignment = DeviceAssignment.deserialize(
+                    DeviceAssignment(dev).serialize(), parsed
+                )
+                self.assertEqual(assignment.device_id, dev.device_id)
+
 
 def list_tests():
     tests = [TC_00_USBProxy]
