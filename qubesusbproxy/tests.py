@@ -1034,6 +1034,40 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
         )
         self.assertIsNone(self.ext.devices_cache["sys-usb"]["1-1"])
 
+    def test_031_list_attached_and_detach_use_backend_domain(self):
+        back, front = self.added_assign_setup(attachment="front-vm")
+        back.qid = 1
+        front.qid = 2
+        front.untrusted_qdb._data["/qubes-usb-devices/1-1/desc"] = (
+            b"dead:beef Spoofed Spoofed spoof"
+        )
+        front.untrusted_qdb._data["/qubes-usb-devices/1-1/interfaces"] = (
+            b":030101:"
+        )
+        back.run_service_for_stdio = AsyncMock(return_value=(b"", b""))
+        front.run_service_for_stdio = AsyncMock(return_value=(b"", b""))
+        self.ext.devices_cache = {"sys-usb": {"1-1": front}, "front-vm": {}}
+
+        attached = list(
+            self.ext.on_device_list_attached(front, "device-list-attached:usb")
+        )
+        self.assertEqual(len(attached), 1)
+        dev, _opts = attached[0]
+        self.assertEqual(dev.backend_domain, back)
+        self.assertTrue(dev.device_id.startswith("1a0a:badd:"))
+
+        loop = asyncio.get_event_loop()
+        loop.run_until_complete(
+            self.ext.on_device_detach_usb(
+                front, "device-pre-detach:usb", Port(back, "1-1", "usb")
+            )
+        )
+        self.assertIsNone(self.ext.devices_cache["sys-usb"]["1-1"])
+        back.run_service_for_stdio.assert_awaited_once_with(
+            "qubes.USBDetach", user="root", input=b"1-1\n"
+        )
+        front.run_service_for_stdio.assert_not_called()
+
     @staticmethod
     def usb_device_with_desc(desc, interfaces=b":030000:"):
         back = TestVM(

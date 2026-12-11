@@ -652,10 +652,14 @@ class USBDeviceExtension(qubes.ext.Extension):
         if not vm.is_running():
             return
 
-        for ports in self.devices_cache.values():
+        for backend_name, ports in self.devices_cache.items():
+            try:
+                backend = vm.app.domains[backend_name]
+            except KeyError:
+                continue
             for port_id, attachment in ports.items():
                 if attachment == vm:
-                    dev = USBDevice(Port(vm, port_id, "usb"))
+                    dev = USBDevice(Port(backend, port_id, "usb"))
                     yield (dev, {})
 
     @qubes.ext.handler("device-pre-attach:usb")
