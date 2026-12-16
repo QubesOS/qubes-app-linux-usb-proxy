@@ -1046,6 +1046,22 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
         back.app.domains["sys-usb"] = back
         return qubesusbproxy.core3ext.USBDevice(Port(back, "4-1", "usb"))
 
+    def test_090_invalid_interfaces(self):
+        for interfaces in (b":zz0101:", b":E00101:", b":03010100:", b":0301:"):
+            with self.subTest(interfaces=interfaces):
+                dev = self.usb_device_with_desc(
+                    b"1234:5678 m n s", interfaces=interfaces
+                )
+                self.assertEqual(
+                    dev.interfaces,
+                    [qubes.device_protocol.DeviceInterface.unknown()],
+                )
+                self.assertEqual(dev.device_id, "1234:5678:s:?******")
+        dev = self.usb_device_with_desc(
+            b"1234:5678 m n s", interfaces=b":030101:zz0101:"
+        )
+        self.assertEqual(dev.device_id, "1234:5678:s:u030101?******")
+
     def test_100_device_id_plus(self):
         for desc in (
             b"03eb:2403 shiftcrypto BitBox02BTC v1.2.2+dev",
