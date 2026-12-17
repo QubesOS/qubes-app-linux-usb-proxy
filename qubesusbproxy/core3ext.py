@@ -523,6 +523,9 @@ class USBDeviceExtension(qubes.ext.Extension):
             "/etc/qubes-rpc/qubes.USB"
         )
         self.devices_cache = collections.defaultdict(dict)
+        # (backend name, port id) of each attach or detach call in progress:
+        # whether a QubesDB change of that port was held back meanwhile
+        self.ports_in_progress = {}
         self.autoattach_locks = collections.defaultdict(asyncio.Lock)
 
     async def _auto_attach_devices(self, vm):
@@ -606,7 +609,34 @@ class USBDeviceExtension(qubes.ext.Extension):
             (dev.port_id, dev.attachment)
             for dev in self.on_device_list_usb(vm, None)
         )
+        # the caller of a running attach or detach sends the event for its
+        # port, so keep the cached value of that port until the call ends
+        cache = self.devices_cache[vm.name]
+        for key in self.ports_in_progress:
+            backend_name, port_id = key
+            if backend_name == vm.name and port_id in cache:
+                if (
+                    port_id not in current_devices
+                    or current_devices[port_id] != cache[port_id]
+                ):
+                    self.ports_in_progress[key] = True
+                current_devices[port_id] = cache[port_id]
         utils.device_list_change(self, current_devices, vm, path, USBDevice)
+
+    def _hold_port(self, backend, port_id):
+        """Hold back QubesDB changes of the port during an attach or detach"""
+        key = (backend.name, port_id)
+        if key in self.ports_in_progress:
+            raise QubesUSBException(
+                f"Device {backend.name}:{port_id} is already being attached"
+                " or detached"
+            )
+        self.ports_in_progress[key] = False
+
+    def _release_port(self, backend, port_id):
+        """Pass on the QubesDB changes held back during the call"""
+        if self.ports_in_progress.pop((backend.name, port_id)):
+            self.on_qdb_change(backend, None, None)
 
     @qubes.ext.handler("device-list:usb")
     def on_device_list_usb(self, vm, event):
@@ -703,13 +733,11 @@ class USBDeviceExtension(qubes.ext.Extension):
         if stubdom_qrexec:
             extra_kwargs["stubdom"] = True
 
-        # update the cache before the call, to avoid sending duplicated events
-        # (one on qubesdb watch and the other by the caller of this method)
-        self.devices_cache[device.backend_domain.name][device.port_id] = vm
-
+        backend = device.backend_domain
         with allow_usb_service(
             device.port_id, name, device.backend_domain.name
         ):
+            self._hold_port(backend, device.port_id)
             try:
                 await vm.run_service_for_stdio(
                     "qubes.USBAttach",
@@ -728,6 +756,10 @@ class USBDeviceExtension(qubes.ext.Extension):
                     f"Device attach failed: {sanitize_stderr_for_log(e.output)}"
                     f" {sanitize_stderr_for_log(e.stderr)}"
                 )
+            else:
+                self.devices_cache[backend.name][device.port_id] = vm
+            finally:
+                self._release_port(backend, device.port_id)
 
     @qubes.ext.handler("device-pre-detach:usb")
     async def on_device_detach_usb(self, vm, event, port):
@@ -743,11 +775,8 @@ class USBDeviceExtension(qubes.ext.Extension):
                 f"Device {port} not connected to VM {vm.name}"
             )
 
-        # update the cache before the call, to avoid sending duplicated events
-        # (one on qubesdb watch and the other by the caller of this method)
         backend = attached.backend_domain
-        self.devices_cache[backend.name][attached.port_id] = None
-
+        self._hold_port(backend, attached.port_id)
         try:
             await backend.run_service_for_stdio(
                 "qubes.USBDetach",
@@ -760,6 +789,10 @@ class USBDeviceExtension(qubes.ext.Extension):
                 f"Device detach failed: {sanitize_stderr_for_log(e.output)}"
                 f" {sanitize_stderr_for_log(e.stderr)}"
             )
+        else:
+            self.devices_cache[backend.name][attached.port_id] = None
+        finally:
+            self._release_port(backend, attached.port_id)
 
     @qubes.ext.handler("device-pre-assign:usb")
     async def on_device_assign_usb(self, vm, event, device, options):
