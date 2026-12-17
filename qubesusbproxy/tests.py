@@ -510,7 +510,6 @@ class TC_20_USBProxy_core3(qubes.tests.extra.ExtraTestCase):
                 self.frontend.devices["usb"].attach(ass)
             )
 
-    @unittest.expectedFailure
     def test_075_attach_not_installed_back(self):
         self.frontend.start()
         # simulate package not installed
