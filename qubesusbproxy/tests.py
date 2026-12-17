@@ -22,6 +22,7 @@
 # 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 #
 import os
+import subprocess
 import time
 import uuid
 import unittest
@@ -671,6 +672,8 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
     def added_assign_setup(attachment=None):
         back_vm = TestVM(qdb=get_qdb(attachment), name="sys-usb")
         front = TestVM({}, name="front-vm")
+        front.qid = 2
+        front.virt_mode = "pvh"
         dom0 = TestVM({}, name="dom0")
         back_vm.app.domains["sys-usb"] = back_vm
         back_vm.app.domains["front-vm"] = front
@@ -1033,6 +1036,174 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
             back,
         )
         self.assertIsNone(self.ext.devices_cache["sys-usb"]["1-1"])
+
+    def attach(self, front, dev):
+        with mock.patch("qubesusbproxy.core3ext.allow_usb_service"):
+            asyncio.get_event_loop().run_until_complete(
+                self.ext.on_device_attach_usb(
+                    front, "device-pre-attach:usb", dev, {}
+                )
+            )
+
+    def detach(self, front, port):
+        asyncio.get_event_loop().run_until_complete(
+            self.ext.on_device_detach_usb(front, "device-pre-detach:usb", port)
+        )
+
+    def qdb_changed_by_call(self, back, qdb, error=None, seen=None):
+        # a qrexec call during which the backend's QubesDB becomes *qdb*
+        async def call(*_args, **_kwargs):
+            back.untrusted_qdb = TestQubesDB(qdb)
+            self.ext.on_qdb_change(back, None, "/qubes-usb-devices")
+            if seen is not None:
+                seen.append(self.ext.devices_cache["sys-usb"]["1-1"])
+            if error:
+                raise error
+            return b"", b""
+
+        return AsyncMock(side_effect=call)
+
+    def test_031_detach_from_backend(self):
+        back, front = self.added_assign_setup(attachment="front-vm")
+        back.run_service_for_stdio = AsyncMock(return_value=(b"", b""))
+        self.ext.devices_cache = {"sys-usb": {"1-1": front}, "front-vm": {}}
+
+        self.detach(front, Port(back, "1-1", "usb"))
+
+        back.run_service_for_stdio.assert_awaited_once_with(
+            "qubes.USBDetach", user="root", input=b"1-1\n"
+        )
+
+    def test_032_failed_attach_not_listed(self):
+        back, front = self.added_assign_setup()
+        dev = qubesusbproxy.core3ext.USBDevice(Port(back, "1-1", "usb"))
+        for error, expected in (
+            (
+                subprocess.CalledProcessError(127, "qubes.USBAttach"),
+                qubesusbproxy.core3ext.USBProxyNotInstalled,
+            ),
+            (
+                qubes.exc.QubesVMNotRunningError(front, "paused"),
+                qubes.exc.QubesVMNotRunningError,
+            ),
+        ):
+            with self.subTest(error=expected.__name__):
+                front.run_service_for_stdio = AsyncMock(side_effect=error)
+                with self.assertRaises(expected):
+                    self.attach(front, dev)
+
+                attached = self.ext.on_device_list_attached(front, None)
+                self.assertEqual(list(attached), [])
+
+    def test_033_failed_detach_still_listed(self):
+        back, front = self.added_assign_setup(attachment="front-vm")
+        self.ext.devices_cache = {"sys-usb": {"1-1": front}, "front-vm": {}}
+        port = Port(back, "1-1", "usb")
+        for error, expected in (
+            (
+                subprocess.CalledProcessError(
+                    1, "qubes.USBDetach", output=b"", stderr=b""
+                ),
+                qubesusbproxy.core3ext.QubesUSBException,
+            ),
+            (
+                qubes.exc.QubesVMNotRunningError(back, "paused"),
+                qubes.exc.QubesVMNotRunningError,
+            ),
+        ):
+            with self.subTest(error=expected.__name__):
+                back.run_service_for_stdio = AsyncMock(side_effect=error)
+                with self.assertRaises(expected):
+                    self.detach(front, port)
+
+                attached = self.ext.on_device_list_attached(front, None)
+                self.assertEqual([dev.port for dev, _ in attached], [port])
+
+    @unittest.mock.patch(
+        "qubes.ext.utils.resolve_conflicts_and_attach", new_callable=Mock
+    )
+    def test_034_no_event_from_qubesdb_during_call(self, _resolver):
+        back, front = self.added_assign_setup()
+        self.ext.devices_cache = {"sys-usb": {"1-1": None, "1-2": None}}
+        dev = qubesusbproxy.core3ext.USBDevice(Port(back, "1-1", "usb"))
+        seen = []
+        front.run_service_for_stdio = self.qdb_changed_by_call(
+            back, get_qdb("front-vm"), seen=seen
+        )
+        back.run_service_for_stdio = self.qdb_changed_by_call(
+            back, get_qdb(), seen=seen
+        )
+
+        with mock.patch("asyncio.ensure_future"):
+            self.attach(front, dev)
+            seen.append(self.ext.devices_cache["sys-usb"]["1-1"])
+            self.detach(front, dev.port)
+            seen.append(self.ext.devices_cache["sys-usb"]["1-1"])
+
+        # the cache changes after each call, and only its caller sends events
+        self.assertEqual(seen, [None, front, front, None])
+        front.fire_event_async.assert_not_called()
+
+    @unittest.mock.patch(
+        "qubes.ext.utils.resolve_conflicts_and_attach", new_callable=Mock
+    )
+    def test_035_failed_detach_after_qubesdb_change(self, _resolver):
+        back, front = self.added_assign_setup(attachment="front-vm")
+        self.ext.devices_cache = {"sys-usb": {"1-1": front, "1-2": None}}
+        error = subprocess.CalledProcessError(
+            1, "qubes.USBDetach", output=b"", stderr=b""
+        )
+        back.run_service_for_stdio = self.qdb_changed_by_call(
+            back, get_qdb(), error
+        )
+        port = Port(back, "1-1", "usb")
+
+        with mock.patch("asyncio.ensure_future"):
+            with self.assertRaises(qubesusbproxy.core3ext.QubesUSBException):
+                self.detach(front, port)
+
+        # QubesDB showed the device detached during the call
+        attached = self.ext.on_device_list_attached(front, None)
+        self.assertEqual(list(attached), [])
+        front.fire_event_async.assert_called_once_with(
+            "device-detach:usb", port=port
+        )
+
+    @unittest.mock.patch(
+        "qubes.ext.utils.resolve_conflicts_and_attach", new_callable=Mock
+    )
+    def test_036_unplugged_during_detach(self, _resolver):
+        back, front = self.added_assign_setup(attachment="front-vm")
+        self.ext.devices_cache = {"sys-usb": {"1-1": front, "1-2": None}}
+        unplugged = {k: v for k, v in get_qdb().items() if "/1-1/" not in k}
+        back.run_service_for_stdio = self.qdb_changed_by_call(back, unplugged)
+        port = Port(back, "1-1", "usb")
+
+        with mock.patch("asyncio.ensure_future"):
+            self.detach(front, port)
+
+        # removed once, and only the caller sends the detach event
+        self.assertEqual(self.ext.devices_cache["sys-usb"], {"1-2": None})
+        removed = ("device-removed:usb", frozenset([("port", port)]))
+        self.assertEqual(back.fired_events[removed], 1)
+        front.fire_event_async.assert_not_called()
+
+    def test_037_second_call_refused(self):
+        back, front = self.added_assign_setup(attachment="front-vm")
+        self.ext.devices_cache = {"sys-usb": {"1-1": front}}
+        port = Port(back, "1-1", "usb")
+
+        async def detach_again(*_args, **_kwargs):
+            back.run_service_for_stdio = AsyncMock(return_value=(b"", b""))
+            with self.assertRaises(qubesusbproxy.core3ext.QubesUSBException):
+                await self.ext.on_device_detach_usb(
+                    front, "device-pre-detach:usb", port
+                )
+            back.run_service_for_stdio.assert_not_awaited()
+            return b"", b""
+
+        back.run_service_for_stdio = AsyncMock(side_effect=detach_again)
+        self.detach(front, port)
 
     @staticmethod
     def usb_device_with_desc(desc, interfaces=b":030000:"):
