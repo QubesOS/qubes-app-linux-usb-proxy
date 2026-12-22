@@ -111,6 +111,8 @@ usb_device_re = re.compile(r"^[0-9]+-[0-9]+(_[0-9]+)*$")
 # should match valid VM name
 usb_connected_to_re = re.compile(rb"^[a-zA-Z][a-zA-Z0-9_.-]*$")
 usb_device_hw_ident_re = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{4} ")
+# bInterfaceClass, bInterfaceSubClass, bInterfaceProtocol
+usb_interface_re = re.compile(rb"[0-9a-f]{6}")
 
 HWDATA_PATH = "/usr/share/hwdata"
 
@@ -253,11 +255,13 @@ class USBDevice(DeviceInfo):
         if not untrusted_interfaces:
             return result
         self._interfaces = result = [
-            DeviceInterface(
-                self._sanitize(ifc, safe_chars=string.hexdigits), devclass="usb"
+            (
+                DeviceInterface(untrusted_ifc.decode("ascii"), devclass="usb")
+                if usb_interface_re.fullmatch(untrusted_ifc)
+                else DeviceInterface.unknown()
             )
-            for ifc in untrusted_interfaces.split(b":")
-            if ifc
+            for untrusted_ifc in untrusted_interfaces.split(b":")
+            if untrusted_ifc
         ]
         return result
 
