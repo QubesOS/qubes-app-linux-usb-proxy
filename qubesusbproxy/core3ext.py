@@ -612,7 +612,7 @@ class USBDeviceExtension(qubes.ext.Extension):
     def on_device_list_usb(self, vm, event):
         # pylint: disable=unused-argument
 
-        if not vm.is_running() or not hasattr(vm, "untrusted_qdb"):
+        if not vm.is_running() or getattr(vm, "untrusted_qdb", None) is None:
             return
 
         if (
@@ -638,7 +638,7 @@ class USBDeviceExtension(qubes.ext.Extension):
     @qubes.ext.handler("device-get:usb")
     def on_device_get_usb(self, vm, event, port_id):
         # pylint: disable=unused-argument
-        if not vm.is_running():
+        if not vm.is_running() or vm.untrusted_qdb is None:
             return
 
         if vm.untrusted_qdb.list(

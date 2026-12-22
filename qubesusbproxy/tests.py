@@ -1033,6 +1033,35 @@ class TC_30_USBProxy_core3(qubes.tests.QubesTestCase):
         )
         self.assertIsNone(self.ext.devices_cache["sys-usb"]["1-1"])
 
+    def test_040_qdb_available(self):
+        """A qube with a working QubesDB lists its USB devices."""
+        back, _ = self.added_assign_setup()
+        self.assertEqual(
+            sorted(d.port_id for d in self.ext.on_device_list_usb(back, None)),
+            ["1-1", "1-2"],
+        )
+        self.assertEqual(
+            [d.port_id for d in self.ext.on_device_get_usb(back, None, "1-1")],
+            ["1-1"],
+        )
+
+    def test_041_qdb_not_ready(self):
+        """A qube whose QubesDB is not ready yet exposes no USB devices."""
+        back, _ = self.added_assign_setup()
+        back.untrusted_qdb = None
+        self.assertEqual(list(self.ext.on_device_list_usb(back, None)), [])
+        self.assertEqual(
+            list(self.ext.on_device_get_usb(back, None, "1-1")), []
+        )
+
+    def test_042_domain_load_qdb_not_ready(self):
+        """domain-load of a qube whose QubesDB is not up caches no devices."""
+        back, _ = self.added_assign_setup()
+        back.watch_qdb_path = mock.Mock()
+        back.untrusted_qdb = None
+        self.ext.on_domain_init_load(back, "domain-load")
+        self.assertEqual(self.ext.devices_cache["sys-usb"], {})
+
     @staticmethod
     def usb_device_with_desc(desc, interfaces=b":030000:"):
         back = TestVM(
